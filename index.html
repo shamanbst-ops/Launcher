@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ShamanGames — Автозагрузчик</title>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background:
+        radial-gradient(circle at 20% 20%, rgba(99, 102, 241, 0.22), transparent 45%),
+        radial-gradient(circle at 80% 80%, rgba(139, 92, 246, 0.18), transparent 45%),
+        #020617;
+      color: #f8fafc;
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+      text-align: center;
+    }
+    .card {
+      width: 100%;
+      max-width: 420px;
+      padding: 32px 24px;
+      border-radius: 24px;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(148, 163, 184, 0.16);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+    }
+    .logo {
+      width: 64px;
+      height: 64px;
+      margin: 0 auto 18px;
+      border-radius: 18px;
+      background: linear-gradient(135deg, #6366f1, #8b5cf6);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 30px;
+      box-shadow: 0 12px 28px -8px rgba(99, 102, 241, 0.55);
+    }
+    h1 {
+      font-size: 26px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      margin-bottom: 6px;
+    }
+    .subtitle {
+      font-size: 13px;
+      color: #94a3b8;
+      margin-bottom: 24px;
+    }
+    .spinner {
+      width: 30px;
+      height: 30px;
+      margin: 0 auto 14px;
+      border: 3px solid rgba(99, 102, 241, 0.25);
+      border-top-color: #818cf8;
+      border-radius: 50%;
+      animation: spin 0.75s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .status {
+      font-size: 13px;
+      color: #cbd5e1;
+      line-height: 1.5;
+    }
+    .actions {
+      display: none;
+      margin-top: 20px;
+      gap: 10px;
+      justify-content: center;
+      flex-wrap: wrap;
+    }
+    .actions.show { display: flex; }
+    button {
+      padding: 10px 18px;
+      border-radius: 12px;
+      border: none;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 0.1s ease, opacity 0.15s ease;
+    }
+    button:active { transform: scale(0.97); }
+    .btn-primary {
+      background: linear-gradient(135deg, #6366f1, #8b5cf6);
+      color: #ffffff;
+    }
+    .btn-secondary {
+      background: #1e293b;
+      color: #e2e8f0;
+      border: 1px solid #334155;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="logo">🚀</div>
+    <h1>ShamanGames</h1>
+    <div class="subtitle">Лаунчер игр спроектированный Рутриком</div>
+    <div id="spinner" class="spinner"></div>
+    <div id="status" class="status">Проверяем последнюю версию на сервере...</div>
+    <div id="actions" class="actions">
+      <button id="btnRetry" type="button" class="btn-primary">Повторить</button>
+      <button id="btnRunCached" type="button" class="btn-secondary" style="display:none;">Запустить кэш</button>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      var FIREBASE_CONFIG = {
+        apiKey: "AIzaSyAGM7DTkT9I7g-GObvPFQ_6Fi6mFiemTN4",
+        authDomain: "launcher-5aa82.firebaseapp.com",
+        projectId: "launcher-5aa82",
+        storageBucket: "launcher-5aa82.firebasestorage.app",
+        messagingSenderId: "750169229069",
+        appId: "1:750169229069:web:fa7a1d9efe35b34ccf9244"
+      };
+
+      var DB_NAME = 'shaman_games_auto_db';
+      var STORE_NAME = 'launcher';
+      var CACHE_KEY = 'latest';
+
+      var statusEl = document.getElementById('status');
+      var spinnerEl = document.getElementById('spinner');
+      var actionsEl = document.getElementById('actions');
+      var btnRetry = document.getElementById('btnRetry');
+      var btnRunCached = document.getElementById('btnRunCached');
+      var lastCachedRecord = null;
+
+      function setStatus(text, showSpinner) {
+        statusEl.textContent = text;
+        spinnerEl.style.display = showSpinner ? 'block' : 'none';
+      }
+
+      function compareVersions(a, b) {
+        if (!a && !b) return 0;
+        if (String(a) === String(b)) return 0;
+        var pa = String(a || '0').replace(/^v/i, '').split('.').map(function (x) { return parseInt(x, 10); });
+        var pb = String(b || '0').replace(/^v/i, '').split('.').map(function (x) { return parseInt(x, 10); });
+        var len = Math.max(pa.length, pb.length);
+        for (var i = 0; i < len; i++) {
+          var na = isFinite(pa[i]) ? pa[i] : 0;
+          var nb = isFinite(pb[i]) ? pb[i] : 0;
+          if (na > nb) return 1;
+          if (na < nb) return -1;
+        }
+        return String(a) !== String(b) ? 1 : 0;
+      }
+
+      function openDB() {
+        return new Promise(function (resolve, reject) {
+          try {
+            var req = indexedDB.open(DB_NAME, 1);
+            req.onupgradeneeded = function () {
+              var db = req.result;
+              if (!db.objectStoreNames.contains(STORE_NAME)) {
+                db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+              }
+            };
+            req.onsuccess = function () { resolve(req.result); };
+            req.onerror = function () { reject(req.error); };
+          } catch (e) {
+            reject(e);
+          }
+        });
+      }
+
+      function getCachedLauncher() {
+        return openDB().then(function (db) {
+          return new Promise(function (resolve, reject) {
+            var tx = db.transaction(STORE_NAME, 'readonly');
+            var req = tx.objectStore(STORE_NAME).get(CACHE_KEY);
+            req.onsuccess = function () { resolve(req.result || null); };
+            req.onerror = function () { reject(req.error); };
+          });
+        }).catch(function () {
+          return null;
+        });
+      }
+
+      function saveCachedLauncher(version, htmlContent) {
+        var record = {
+          id: CACHE_KEY,
+          version: String(version || '1.0.0'),
+          htmlContent: htmlContent,
+          savedAt: Date.now()
+        };
+        return openDB().then(function (db) {
+          return new Promise(function (resolve, reject) {
+            var tx = db.transaction(STORE_NAME, 'readwrite');
+            tx.objectStore(STORE_NAME).put(record);
+            tx.oncomplete = function () { resolve(record); };
+            tx.onerror = function () { reject(tx.error); };
+          });
+        }).catch(function () {
+          return record;
+        });
+      }
+
+      function bootHtml(html) {
+        setTimeout(function () {
+          document.open();
+          document.write(html);
+          document.close();
+        }, 60);
+      }
+
+      function showFailure(message, cached) {
+        setStatus(message, false);
+        actionsEl.classList.add('show');
+        if (cached && cached.htmlContent) {
+          btnRunCached.style.display = 'inline-block';
+          btnRunCached.textContent = 'Запустить кэш (v' + cached.version + ')';
+        } else {
+          btnRunCached.style.display = 'none';
+        }
+      }
+
+      function runBootstrap() {
+        actionsEl.classList.remove('show');
+        setStatus('Проверяем последнюю версию на сервере...', true);
+
+        getCachedLauncher().then(function (cached) {
+          lastCachedRecord = cached;
+
+          if (typeof firebase === 'undefined' || !firebase.initializeApp) {
+            if (cached && cached.htmlContent) {
+              setStatus('Офлайн-режим — запускаем кэш v' + cached.version + '...', true);
+              bootHtml(cached.htmlContent);
+            } else {
+              showFailure('Нет подключения к интернету (Firebase SDK не загрузился). Проверь сеть и нажми «Повторить».', null);
+            }
+            return;
+          }
+
+          var app;
+          try {
+            app = firebase.apps && firebase.apps.length
+              ? firebase.app()
+              : firebase.initializeApp(FIREBASE_CONFIG);
+          } catch (e) {
+            app = firebase.initializeApp(FIREBASE_CONFIG, 'auto_' + Date.now());
+          }
+          var db = app.firestore();
+
+          var timeoutId = setTimeout(function () {
+            if (cached && cached.htmlContent) {
+              setStatus('Сервер отвечает медленно — запускаем кэш v' + cached.version + '...', true);
+              bootHtml(cached.htmlContent);
+            }
+          }, 6000);
+
+          db.collection('config').doc('launcher').get().then(function (doc) {
+            clearTimeout(timeoutId);
+            if (!doc.exists) {
+              if (cached && cached.htmlContent) {
+                setStatus('На сервере нет записи — запускаем кэш v' + cached.version + '...', true);
+                bootHtml(cached.htmlContent);
+              } else {
+                showFailure('В Firestore (config/launcher) пока не выложена ни одна версия лаунчера. Открой полный файл ShamanGames, введи код 2026 в «Настроить» и нажми «Выложить последнюю версию лаунчера».', null);
+              }
+              return;
+            }
+
+            var data = doc.data() || {};
+            var remoteVersion = String(data.version || '1.0.0');
+            var remoteHtml = data.htmlContent || '';
+
+            if (!remoteHtml.trim()) {
+              if (cached && cached.htmlContent) {
+                bootHtml(cached.htmlContent);
+              } else {
+                showFailure('Опубликованная версия лаунчера пуста. Выложи HTML-файл повторно в настройках.', null);
+              }
+              return;
+            }
+
+            var shouldUpdate = !cached || !cached.htmlContent || compareVersions(remoteVersion, cached.version) !== 0;
+
+            if (shouldUpdate) {
+              setStatus('Загружаем ShamanGames v' + remoteVersion + '...', true);
+              saveCachedLauncher(remoteVersion, remoteHtml).then(function () {
+                bootHtml(remoteHtml);
+              });
+            } else {
+              setStatus('Запуск ShamanGames v' + cached.version + '...', true);
+              bootHtml(cached.htmlContent);
+            }
+          }).catch(function () {
+            clearTimeout(timeoutId);
+            if (cached && cached.htmlContent) {
+              setStatus('Нет доступа к серверу — запускаем кэш v' + cached.version + '...', true);
+              bootHtml(cached.htmlContent);
+            } else {
+              showFailure('Не удалось подключиться к Firestore (launcher-5aa82). Проверь интернет и убедись, что база создана в Test mode.', null);
+            }
+          });
+        });
+      }
+
+      btnRetry.addEventListener('click', runBootstrap);
+      btnRunCached.addEventListener('click', function () {
+        if (lastCachedRecord && lastCachedRecord.htmlContent) {
+          bootHtml(lastCachedRecord.htmlContent);
+        }
+      });
+
+      runBootstrap();
+    })();
+  </script>
+</body>
+</html>
